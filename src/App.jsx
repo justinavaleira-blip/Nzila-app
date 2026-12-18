@@ -112,15 +112,15 @@ function Logo() {
         <img
           src="/nzila-logo.webp"
           alt="Nzila"
-          className="h-10 w-auto max-w-[132px] object-contain"
+          className="h-12 w-auto max-w-[190px] object-contain sm:h-14 sm:max-w-[210px]"
           onError={() => setImageFailed(true)}
         />
       ) : (
         <>
-          <div className="h-10 w-10 rounded-xl bg-[#0F172A] text-white grid place-items-center font-black text-xl">
+          <div className="h-12 w-12 rounded-xl bg-[#0F172A] text-white grid place-items-center font-black text-2xl sm:h-14 sm:w-14">
             N
           </div>
-          <span className="text-2xl font-black tracking-tight text-[#0F172A]">
+          <span className="text-3xl font-black tracking-tight text-[#0F172A] sm:text-4xl">
             nzila<span className="text-emerald-500">.</span>
           </span>
         </>
@@ -159,9 +159,9 @@ function makeCarIcon(color = "#ffffff") {
   return L.divIcon({
     className: "nzila-car-pin",
     html: `
-      <div style="width:58px;height:44px;display:grid;place-items:center;
-        filter:drop-shadow(0 3px 4px #0005);">
-        <svg width="58" height="44" viewBox="0 0 58 44" xmlns="http://www.w3.org/2000/svg" aria-label="Viatura Nzila">
+      <div style="width:38px;height:30px;display:grid;place-items:center;
+        background:transparent;filter:drop-shadow(0 2px 2px #0004);">
+        <svg width="38" height="30" viewBox="0 0 58 44" xmlns="http://www.w3.org/2000/svg" aria-label="Viatura Nzila">
           <rect x="7" y="8" width="44" height="29" rx="10" fill="#111827"/>
           <rect x="10" y="5" width="38" height="32" rx="10" fill="${color}" stroke="#0F172A" stroke-width="2"/>
           <path d="M17 10 Q18 8 22 8 H36 Q40 8 41 11 L44 17 H14 Z" fill="#93C5FD" stroke="#334155" stroke-width="1.2"/>
@@ -177,13 +177,27 @@ function makeCarIcon(color = "#ffffff") {
           <rect x="34" y="34" width="6" height="2.5" rx="1" fill="#F87171"/>
         </svg>
       </div>`,
-    iconSize: [58, 44],
-    iconAnchor: [29, 22]
+    iconSize: [38, 30],
+    iconAnchor: [19, 15]
   });
 }
 
 // Ajusta a posição GPS ao ponto mais próximo do traçado rodoviário calculado.
 // Assim o marcador visual não aparece em passeios, edifícios ou ao lado da via.
+function positionAlongRoute(coordinates, progress) {
+  if (!Array.isArray(coordinates) || coordinates.length < 2) return null;
+  const bounded = Math.max(0, Math.min(1, progress));
+  const scaled = bounded * (coordinates.length - 1);
+  const index = Math.min(coordinates.length - 2, Math.floor(scaled));
+  const fraction = scaled - index;
+  const [lng1, lat1] = coordinates[index];
+  const [lng2, lat2] = coordinates[index + 1];
+  return [
+    lat1 + (lat2 - lat1) * fraction,
+    lng1 + (lng2 - lng1) * fraction
+  ];
+}
+
 function snapPositionToRoute(position, coordinates) {
   if (!position || !Array.isArray(coordinates) || coordinates.length < 2) return position;
   const [lat, lng] = position;
@@ -238,6 +252,7 @@ function MapView({
   origin,
   destination,
   route,
+  carRoute,
   carPosition,
   showCar = false,
   heightClass = "h-[360px]"
@@ -248,6 +263,8 @@ function MapView({
 
   const routePoints =
     route?.geometry?.coordinates?.map(([lng, lat]) => [lat, lng]) || [];
+  const carRoutePoints =
+    carRoute?.geometry?.coordinates?.map(([lng, lat]) => [lat, lng]) || [];
 
   return (
     <div className={`w-full ${heightClass} overflow-hidden rounded-xl`}>
@@ -285,6 +302,12 @@ function MapView({
             />
             <FitRoute route={route} />
           </>
+        )}
+        {carRoutePoints.length > 1 && (
+          <Polyline
+            positions={carRoutePoints}
+            pathOptions={{ color: "#16A34A", weight: 4, opacity: 0.75, dashArray: "7 8" }}
+          />
         )}
 
         {showCar && carPosition && (
@@ -354,9 +377,12 @@ function App() {
   });
   const [stage, setStage] = useState(tracking ? "in_transit" : "search");
   const [arrivalSimulated, setArrivalSimulated] = useState(false);
+  const [approachRoute, setApproachRoute] = useState(null);
+  const [approachProgress, setApproachProgress] = useState(0);
   const [carProgress, setCarProgress] = useState(0);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [paymentKind, setPaymentKind] = useState("first");
+  const [receiptOpen, setReceiptOpen] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [topupOpen, setTopupOpen] = useState(false);
@@ -405,32 +431,63 @@ function App() {
   const trackedPosition = routeCoordinates.length
     ? snapPositionToRoute(gps, routeCoordinates)
     : gps;
-  const currentCarPosition = !tracking && routeCoordinates.length > 1
-    ? (() => {
-        const index = Math.min(
-          routeCoordinates.length - 1,
-          Math.floor(carProgress * (routeCoordinates.length - 1))
-        );
-        const [lng, lat] = routeCoordinates[index];
-        return [lat, lng];
-      })()
-    : trackedPosition;
+  const approachCoordinates = approachRoute?.geometry?.coordinates || [];
+  const currentCarPosition = tracking
+    ? trackedPosition
+    : stage === "driver_arriving"
+    ? positionAlongRoute(approachCoordinates, approachProgress)
+    : positionAlongRoute(routeCoordinates, carProgress);
 
-  // A animação da viatura só começa quando a viagem entra no estado
-  // "in_transit" (após a confirmação do embarque/pagamento inicial).
+
+  // Simula a aproximação da viatura ao ponto de recolha, seguindo uma rota rodoviária.
   useEffect(() => {
-    if (tracking || stage !== "in_transit" || routeCoordinates.length < 2) {
-      return undefined;
-    }
+    if (tracking || stage !== "driver_arriving" || !origin) return undefined;
+    let cancelled = false;
+    setApproachProgress(0);
+    setArrivalSimulated(false);
+    const nearestStart = [...PLACES]
+      .filter((place) => place.name !== origin.name)
+      .sort((a, b) => {
+        const da = (a.lat - origin.lat) ** 2 + (a.lng - origin.lng) ** 2;
+        const db = (b.lat - origin.lat) ** 2 + (b.lng - origin.lng) ** 2;
+        return da - db;
+      })[0];
+    const startPoint = nearestStart || { lat: origin.lat + 0.01, lng: origin.lng - 0.01 };
+    const url = `https://router.project-osrm.org/route/v1/driving/${startPoint.lng},${startPoint.lat};${origin.lng},${origin.lat}?overview=full&geometries=geojson`;
+    fetch(url)
+      .then((response) => response.ok ? response.json() : Promise.reject())
+      .then((data) => {
+        if (!cancelled && data.code === "Ok" && data.routes?.[0]) setApproachRoute(data.routes[0]);
+      })
+      .catch(() => { /* Sem rota rodoviária, não desenhar um trajecto em linha recta. */ });
+    return () => { cancelled = true; };
+  }, [tracking, stage, origin]);
 
+  useEffect(() => {
+    if (tracking || stage !== "driver_arriving" || approachCoordinates.length < 2) return undefined;
+    setApproachProgress(0);
+    let progress = 0;
+    const timer = window.setInterval(() => {
+      progress = Math.min(1, progress + 1 / 60);
+      setApproachProgress(progress);
+      if (progress >= 1) {
+        window.clearInterval(timer);
+        setArrivalSimulated(true);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [tracking, stage, approachRoute]);
+
+  // Percurso da viagem: avanço gradual e interpolado para evitar saltos do marcador.
+  useEffect(() => {
+    if (tracking || stage !== "in_transit" || routeCoordinates.length < 2) return undefined;
     setCarProgress(0);
     let progress = 0;
     const timer = window.setInterval(() => {
-      progress = Math.min(1, progress + 1 / 90);
+      progress = Math.min(1, progress + 1 / 180);
       setCarProgress(progress);
       if (progress >= 1) window.clearInterval(timer);
-    }, 700);
-
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [tracking, stage, route]);
 
@@ -540,6 +597,8 @@ function App() {
     setSelected(offer);
     setStage("driver_arriving");
     setArrivalSimulated(false);
+    setApproachRoute(null);
+    setApproachProgress(0);
     setGps([origin.lat, origin.lng]);
     setCarProgress(0);
     setGpsStatus("Ponto de partida da viagem");
@@ -656,44 +715,49 @@ function App() {
   }
 
   function pay(kind) {
+    const amount = kind === "first" ? half : total - half;
     if (kind === "first") {
       if (wallet < half) {
         setPaymentOpen(false);
         setTopupOpen(true);
         return;
       }
-
       setWallet((value) => value - half);
-      setReceipt({
-        kind: "first",
-        amount: half,
-        status: "50% Pago • 50% Pendente",
-        date: new Date().toLocaleString("pt-PT")
-      });
+      setCarProgress(0);
       setStage("in_transit");
     } else {
-      const remainder = total - half;
-
-      if (finalMethod === "automatic" && wallet < remainder) {
+      if (finalMethod === "automatic" && wallet < amount) {
         setPaymentOpen(false);
         setTopupOpen(true);
         return;
       }
-
       if (finalMethod === "automatic") {
-        setWallet((value) => value - remainder);
+        setWallet((value) => value - amount);
       }
-
-      setReceipt({
-        kind: "final",
-        amount: remainder,
-        status: "Viagem liquidada • 100% Pago",
-        date: new Date().toLocaleString("pt-PT")
-      });
       setStage("final_receipt");
     }
 
+    const receiptData = {
+      kind,
+      receiptNumber: `REC-${tripId}-${kind === "first" ? "01" : "02"}`,
+      tripId,
+      amount,
+      total,
+      amountPaid: kind === "first" ? half : total,
+      pending: kind === "first" ? total - half : 0,
+      method: kind === "first" ? "Código QR (simulação)" : finalMethod === "automatic" ? "Carteira Nzila (simulação)" : "Código QR (simulação)",
+      status: kind === "first" ? "50% Pago • 50% Pendente" : "Viagem liquidada • 100% Pago",
+      date: new Date().toLocaleString("pt-PT"),
+      origin: origin?.name || "Não indicado",
+      destination: destination?.name || "Não indicado",
+      driver: selected?.driver || "Não indicado",
+      company: selected?.company || "Nzila",
+      car: selected?.car || "Não indicado",
+      plate: selected?.plate || "Não indicado"
+    };
+    setReceipt(receiptData);
     setPaymentOpen(false);
+    setReceiptOpen(true);
   }
 
   function arriveAtDestination() {
@@ -1099,7 +1163,9 @@ function App() {
                   origin={origin}
                   destination={destination}
                   route={route}
+                  carRoute={stage === "driver_arriving" ? approachRoute : null}
                   routeKm={routeKm}
+                  carProgress={carProgress}
                   currentCarPosition={currentCarPosition}
                   gps={gps}
                   setGps={setGps}
@@ -1182,6 +1248,48 @@ function App() {
             <p className="mt-3 text-[11px] text-slate-400">
               Não é uma transacção bancária real e não debita uma conta Multicaixa.
             </p>
+          </div>
+        </Modal>
+      )}
+
+      {receiptOpen && receipt && (
+        <Modal title="Recibo digital Nzila" close={() => setReceiptOpen(false)}>
+          <style>{`@media print { body * { visibility: hidden !important; } #nzila-digital-receipt, #nzila-digital-receipt * { visibility: visible !important; } #nzila-digital-receipt { position: absolute; inset: 0; width: 100%; padding: 24px; background: white; } .nzila-receipt-actions { display: none !important; } }`}</style>
+          <div id="nzila-digital-receipt" className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="text-center">
+              <div className="mx-auto grid h-11 w-11 place-items-center rounded-xl bg-slate-900 text-xl font-black text-white">N</div>
+              <h3 className="mt-2 text-xl font-black tracking-tight">nzila<span className="text-emerald-500">.</span></h3>
+              <p className="text-xs text-slate-500">Recibo digital de pagamento</p>
+              <p className="mt-3 text-xs font-semibold text-slate-700">{receipt.receiptNumber}</p>
+              <p className="text-[11px] text-slate-400">Viagem: {receipt.tripId}</p>
+            </div>
+            <div className="my-4 border-t border-dashed border-slate-300" />
+            <div className="space-y-2 text-sm">
+              <div className="flex justify-between gap-3"><span className="text-slate-500">Data</span><b className="text-right">{receipt.date}</b></div>
+              <div className="flex justify-between gap-3"><span className="text-slate-500">Percurso</span><b className="text-right">{receipt.origin} → {receipt.destination}</b></div>
+              <div className="flex justify-between gap-3"><span className="text-slate-500">Operador</span><b className="text-right">{receipt.company}</b></div>
+              <div className="flex justify-between gap-3"><span className="text-slate-500">Motorista</span><b className="text-right">{receipt.driver}</b></div>
+              <div className="flex justify-between gap-3"><span className="text-slate-500">Viatura</span><b className="text-right">{receipt.car}</b></div>
+              <div className="flex justify-between gap-3"><span className="text-slate-500">Matrícula</span><b className="text-right">{receipt.plate}</b></div>
+            </div>
+            <div className="my-4 border-t border-dashed border-slate-300" />
+            <div className="space-y-2 text-sm">
+              <div className="flex justify-between"><span className="text-slate-500">Valor da viagem</span><b>{money(receipt.total)}</b></div>
+              <div className="flex justify-between"><span className="text-slate-500">Pagamento desta etapa</span><b>{money(receipt.amount)}</b></div>
+              <div className="flex justify-between"><span className="text-slate-500">Total pago</span><b>{money(receipt.amountPaid)}</b></div>
+              <div className="flex justify-between"><span className="text-slate-500">Saldo pendente</span><b>{money(receipt.pending)}</b></div>
+              <div className="flex justify-between"><span className="text-slate-500">Método</span><b className="text-right">{receipt.method}</b></div>
+              <div className="flex justify-between"><span className="text-slate-500">Estado</span><b className={receipt.pending === 0 ? "text-emerald-700" : "text-amber-700"}>{receipt.status}</b></div>
+            </div>
+            <div className="mt-5 flex flex-col items-center border-t border-slate-100 pt-4">
+              <QRCodeSVG value={`NZILA-RECIBO|${receipt.receiptNumber}|${receipt.tripId}|${receipt.amountPaid}|${receipt.pending}`} size={104} level="M" includeMargin />
+              <p className="mt-2 text-center text-[10px] text-slate-400">Código de referência demonstrativo. Pagamento não bancário real.</p>
+              <p className="mt-1 text-center text-[10px] text-slate-400">Nzila · Mobilidade em Luanda</p>
+            </div>
+          </div>
+          <div className="nzila-receipt-actions mt-4 grid grid-cols-2 gap-2">
+            <button onClick={() => window.print()} className="rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white">Imprimir / Guardar PDF</button>
+            <button onClick={() => setReceiptOpen(false)} className="rounded-xl border border-slate-200 py-3 text-sm font-semibold">Continuar</button>
           </div>
         </Modal>
       )}
@@ -1279,7 +1387,9 @@ function RideFlow({
   origin,
   destination,
   route,
+  carRoute,
   routeKm,
+  carProgress,
   currentCarPosition,
   gps,
   setGps,
@@ -1343,8 +1453,9 @@ function RideFlow({
           origin={origin}
           destination={destination}
           route={route}
+          carRoute={carRoute}
           carPosition={currentCarPosition}
-          showCar={stage === "in_transit" || stage === "arrival_confirm"}
+          showCar={stage === "driver_arriving" || stage === "in_transit" || stage === "arrival_confirm"}
           heightClass="h-[340px]"
         />
       </section>
@@ -1388,15 +1499,15 @@ function RideFlow({
             <b>Chegada estimada: {remaining} min</b>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            A viatura permanece no ponto de partida até confirmar a chegada.
-            O mapa não se movimenta automaticamente.
+            {approachRoute
+              ? "A viatura está a deslocar-se pela estrada até ao ponto de recolha."
+              : "A localizar a viatura e a calcular o percurso rodoviário..."}
           </p>
-          <button
-            onClick={() => setArrivalSimulated(true)}
-            className="mt-4 w-full rounded-xl bg-slate-100 py-3 text-sm font-semibold"
-          >
-            Simular chegada do motorista
-          </button>
+          {arrivalSimulated && (
+            <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">
+              A viatura chegou ao teu ponto de recolha.
+            </p>
+          )}
           {arrivalSimulated && (
             <button
               onClick={() => {
@@ -1417,9 +1528,26 @@ function RideFlow({
             <b className="flex items-center gap-2">
               <Navigation size={16} /> Corrida em andamento
             </b>
-            <span className="text-xs text-slate-500">
-              GPS {gps[0].toFixed(5)}, {gps[1].toFixed(5)}
-            </span>
+            <span className="text-xs text-slate-500">GPS da viatura</span>
+          </div>
+
+          <div className="mt-3 rounded-xl bg-slate-50 p-3">
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-slate-600">Concluído</span>
+              <b>{Math.round(carProgress * 100)}%</b>
+            </div>
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200">
+              <div className="h-full rounded-full bg-emerald-600 transition-all duration-700" style={{ width: `${Math.round(carProgress * 100)}%` }} />
+            </div>
+            <div className="mt-3 flex items-center justify-between text-sm">
+              <span className="text-slate-600">Km restantes</span>
+              <b>{(routeKm * (1 - carProgress)).toFixed(1)} km</b>
+            </div>
+            <div className="mt-3 border-t border-slate-200 pt-3 text-xs text-slate-500">
+              <b className="mb-1 block text-slate-700">GPS em tempo real (posição simulada da demonstração)</b>
+              <div>Latitude: {currentCarPosition ? currentCarPosition[0].toFixed(6) : "A obter..."}</div>
+              <div>Longitude: {currentCarPosition ? currentCarPosition[1].toFixed(6) : "A obter..."}</div>
+            </div>
           </div>
 
           <div className="mt-3 flex justify-between rounded-xl bg-slate-50 p-3 text-sm">
@@ -1716,5 +1844,5 @@ function SOSPanel({ selected, message, send }) {
 }
 
 export default App;
-       
+
 
