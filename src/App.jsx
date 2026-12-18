@@ -760,16 +760,23 @@ function App() {
     setReceiptOpen(true);
   }
 
-  function arriveAtDestination() {
-    setStage("arrival_confirm");
-    if (route?.geometry?.coordinates?.length) {
-      const [lng, lat] = route.geometry.coordinates.at(-1);
-      setGps([lat, lng]);
-      setGpsStatus("Localização final simulada no destino.");
-    }
-  }
+function arriveAtDestination() {
+  setStage("arrival_confirm");
 
-  if (tracking) {
+  if (route?.geometry?.coordinates?.length) {
+    const [lng, lat] = route.geometry.coordinates.at(-1);
+    setGps([lat, lng]);
+    setGpsStatus("Localização final confirmada no destino.");
+  }
+}
+
+function confirmSafeArrival() {
+  setStage("completed");
+  setArrivalSimulated(true);
+  setShareNotice(
+    "Nzila — Chegada confirmada! O passageiro chegou ao destino em segurança."
+  );
+}
     return (
       <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
         <header className="border-b border-slate-200 bg-white px-4 py-3">
