@@ -357,3 +357,4 @@ function SOSPanel({selected,message,discreet,setDiscreet,send}) {
 function Modal({title,close,children}) {
   return <div className="fixed inset-0 z-[2000] bg-slate-950/40 p-4 flex items-center justify-center" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}><div className="bg-white rounded-2xl p-5 w-full max-w-md max-h-[90vh] overflow-y-auto soft-shadow"><div className="flex items-center justify-between mb-4"><h2 className="font-bold">{title}</h2><button onClick={close} className="p-1 rounded-lg hover:bg-slate-100"><X size={20}/></button></div>{children}</div></div>;
 }
+export default App;
