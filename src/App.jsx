@@ -1499,7 +1499,7 @@ function RideFlow({
             <b>Chegada estimada: {remaining} min</b>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            {approachRoute
+            {carRoute
               ? "A viatura está a deslocar-se pela estrada até ao ponto de recolha."
               : "A localizar a viatura e a calcular o percurso rodoviário..."}
           </p>
